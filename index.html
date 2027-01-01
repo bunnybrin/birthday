@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>Торт зі свічками</title>
+<meta name="claude:search" content="Цифровий святковий торт, на якому можна задути свічки: подути в мікрофон телефона або провести пальцем по вогниках. Можна вписати імʼя глазурʼю та вибрати кількість свічок. Рожевий торт на підставці, вишнева стіна, гірлянда, кульки, конфеті й мелодія. Birthday cake, blow out the candles, interactive greeting.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#8a1a43">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;800&family=Pacifico&display=swap">
+<style>
+:root{color-scheme:light;--wine:#4a0a24;--cream:#fff3e4;--berry:#b3164f}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#ffc6d0;color:var(--wine);font:600 16px/1.45 Nunito,system-ui,sans-serif;overflow:hidden}
+#app{position:relative;height:100%;height:100dvh;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+h1{position:relative;pointer-events:none;margin:0;padding:clamp(64px,9.5vh,92px) 16px 0;text-align:center;color:var(--cream);font:400 clamp(32px,8.6vw,52px)/1.2 Pacifico,"Segoe Script",cursive;text-wrap:balance;overflow-wrap:anywhere}
+claude-share{position:absolute;right:10px;top:8px;z-index:2;--claude-color:#fff3e4;--claude-background:#6d1033}
+#panel{position:relative;width:min(100%,440px);min-height:196px;margin:0 auto;padding:0 20px max(18px,env(safe-area-inset-bottom));display:flex;flex-direction:column;justify-content:flex-end;gap:12px}
+#panel p{margin:0;text-align:center;text-wrap:balance}
+.row{display:flex;gap:12px}
+.row>div:first-child{flex:1}
+label{display:block;font-size:14px;margin-bottom:3px}
+input{width:100%;height:46px;border:2px solid var(--wine);border-radius:12px;background:#fff;color:var(--wine);font:800 16px Nunito,system-ui,sans-serif;padding:0 12px}
+.step{display:flex}
+.step input{width:52px;border-radius:0;border-inline:0;padding:0;text-align:center;appearance:textfield;-moz-appearance:textfield}
+.step input::-webkit-inner-spin-button{appearance:none}
+button{font:800 18px Nunito,system-ui,sans-serif;cursor:pointer;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+.step button{width:46px;height:46px;border:2px solid var(--wine);background:#fff;color:var(--wine);border-radius:12px 0 0 12px}
+.step button:last-child{border-radius:0 12px 12px 0}
+#go{min-height:56px;border:0;border-radius:28px;background:var(--berry);color:#fff;box-shadow:0 4px 0 #7c0c35}
+#go:active{transform:translateY(3px);box-shadow:0 1px 0 #7c0c35}
+:focus-visible{outline:3px solid #fff;outline-offset:2px;box-shadow:0 0 0 6px var(--wine)}
+#meter{height:18px;border-radius:9px;background:#fff;border:2px solid var(--wine);overflow:hidden}
+#meter i{display:block;height:100%;width:100%;background:var(--berry);transform:scaleX(0);transform-origin:0 0}
+[hidden]{display:none!important}
+@media(max-height:520px) and (min-width:560px){
+ h1{position:absolute;right:0;top:0;width:330px;padding:44px 16px 0;font-size:30px}
+ #panel{position:absolute;right:0;bottom:0;width:330px;min-height:0;font-size:15px;color:var(--cream)}
+}
+</style>
+</head>
+<body>
+<div id="app">
+ <canvas id="stage" role="img" aria-label="Святковий торт із запаленими свічками"></canvas>
+ <h1 id="title">Загадай бажання</h1>
+ <claude-share></claude-share>
+ <div id="panel">
+  <div class="row" id="setup">
+   <div><label for="name">Імʼя на торті</label><input id="name" maxlength="16" autocomplete="off" placeholder="Напиши імʼя"></div>
+   <div><label for="count">Скільки свічок</label><div class="step"><button id="less" type="button" aria-label="Менше свічок">−</button><input id="count" type="number" inputmode="numeric" min="1" max="99" value="12"><button id="more" type="button" aria-label="Більше свічок">+</button></div></div>
+  </div>
+  <div id="meter" hidden aria-hidden="true"><i></i></div>
+  <p id="hint" aria-live="polite">Дмухай на телефон або проведи пальцем по вогниках</p>
+  <button id="go" type="button">Увімкнути мікрофон</button>
+ </div>
+</div>
+<script>
+{
+const $=i=>document.getElementById(i), TAU=Math.PI*2;
+const cv=$('stage'), g=cv.getContext('2d'), panel=$('panel'), bar=$('meter').firstElementChild;
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v)), rnd=(a,b)=>a+Math.random()*(b-a);
+// стабільний «випадок» для малюнка, щоб він не стрибав при перемальовуванні
+const seed=i=>{const x=Math.sin(i*127.1+11.7)*43758.5453;return x-Math.floor(x)};
+const store={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
+
+const COLORS=['#ffd34d','#ff8fb0','#8fd8e8','#fff3e4','#ff7a4d'];
+let phase='lit';           // lit | listen | done
+let W=0,H=0,dpr=1,L={},base=document.createElement('canvas');
+let candles=[],smoke=[],confetti=[];
+let wind=0,target=0,gustEnd=0,breaths=0,inBreath=false,byAir=false,dim=0,doneAt=0;
+
+/* ---------- розкладка ---------- */
+function makeCandles(){
+  const n=clamp(parseInt($('count').value)||1,1,99);
+  candles=Array.from({length:n},(_,i)=>{
+    const r=n===1?0:Math.sqrt((i+.5)/n), a=i*2.39996+.6;
+    return {u:r*Math.cos(a),v:r*Math.sin(a),c:COLORS[i%COLORS.length],h:1+(seed(i)-.5)*.16,lit:true,hp:1,ph:seed(i+50)*9,tough:rnd(.75,1.5),out:-9};
+  }).sort((a,b)=>a.v-b.v);
+}
+function layout(){
+  const box=cv.getBoundingClientRect(); W=box.width;H=box.height;dpr=Math.min(devicePixelRatio||1,2.5);
+  for(const c of [cv,base]){c.width=Math.round(W*dpr);c.height=Math.round(H*dpr)}
+  const land=matchMedia('(max-height:520px) and (min-width:560px)').matches;
+  const top=land?30:$('title').getBoundingClientRect().bottom-box.top+4, bot=land?H-14:H-Math.max(panel.offsetHeight,196)-10;
+  const aw=land?W-330:W, s=clamp(Math.min(aw-28,(bot-top)/.99),110,540);
+  const ty=top+(bot-top-.99*s)/2+.4*s;
+  L={land,s,cx:aw/2,ty,rx:.44*s,ry:.125*s,h:.3*s,foot:ty+.545*s};
+  place(); paint();
+}
+function place(){
+  const k=Math.min(1,Math.sqrt(20/candles.length));
+  for(const c of candles){
+    c.x=L.cx+c.u*L.rx*.74; c.y=L.ty+c.v*L.ry*.7;
+    c.w=L.s*.033*(.45+.55*k); c.len=L.s*.17*c.h*(.75+.25*k);
+    c.fx=c.x; c.fy=c.y-c.len-L.s*.014; c.fh=L.s*.085*(.6+.4*k);
+  }
+}
+
+/* ---------- нерухомий малюнок ---------- */
+const ell=(c,x,y,rx,ry,f)=>{c.beginPath();c.ellipse(x,y,Math.max(rx,.1),Math.max(ry,.1),0,0,TAU);c.fillStyle=f;c.fill()};
+function grad(c,x0,y0,x1,y1,...cs){const q=c.createLinearGradient(x0,y0,x1,y1);cs.forEach((v,i)=>q.addColorStop(i/(cs.length-1),v));return q}
+function balloon(c,x,y,r,f,d){
+  c.strokeStyle='#d98aa4';c.lineWidth=1.5;c.beginPath();c.moveTo(x,y+r*1.2);c.bezierCurveTo(x+r*.4,y+r*2,x-r*.4,y+r*2.6,x+r*.1,y+r*4.5);c.stroke();
+  c.save();c.beginPath();c.moveTo(x,y+r*1.2);c.bezierCurveTo(x-r*.7,y+r*.9,x-r,y+r*.3,x-r,y-r*.1);c.bezierCurveTo(x-r,y-r*1.45,x+r,y-r*1.45,x+r,y-r*.1);c.bezierCurveTo(x+r,y+r*.3,x+r*.7,y+r*.9,x,y+r*1.2);
+  c.fillStyle=d;c.fill();c.clip();ell(c,x-r*.2,y-r*.25,r*.98,r*1.2,f);c.restore();
+  c.beginPath();c.moveTo(x-r*.12,y+r*1.32);c.lineTo(x+r*.12,y+r*1.32);c.lineTo(x,y+r*1.14);c.fillStyle=d;c.fill();
+  c.save();c.translate(x-r*.48,y-r*.55);c.rotate(.6);ell(c,0,0,r*.13,r*.27,'rgba(255,255,255,.55)');c.restore();
+}
+function paint(){
+  const c=base.getContext('2d'),{s,cx,ty,rx,ry,h,foot}=L;
+  c.setTransform(dpr,0,0,dpr,0,0);
+  // стіна
+  const hz=foot-.13*s;
+  c.fillStyle=grad(c,0,0,0,hz,'#741338','#a5244f');c.fillRect(0,0,W,hz+2);
+  // кульки
+  const r=clamp(s*.15,24,74);
+  [[.04,-.02,1,'#f0567f','#c93160'],[.15,.3,.72,'#ffb36b','#e58a45'],[.97,.02,1.05,'#ffb36b','#e58a45'],[.87,.34,.7,'#8fd0df','#62aabd']].forEach(([px,py,k,f,d])=>{
+    if(L.land&&px>.5)return;const half=Math.min(W/2,s*.95), x=clamp(cx+(px-.5)*2*half,0,W); balloon(c,x,ty-.3*s+py*s,r*k,f,d)});
+  // гірлянда
+  const n=Math.max(7,Math.round(W/62)), gy=t=>4+Math.sin(t*Math.PI)*(L.land?8:24);
+  for(let i=0;i<n;i++){const a=(i+.1)/n,b=(i+.9)/n,x0=a*W,x1=b*W,y0=gy(a),y1=gy(b);
+    c.beginPath();c.moveTo(x0,y0);c.lineTo(x1,y1);c.lineTo((x0+x1)/2,(y0+y1)/2+W/n*.72);c.closePath();c.fillStyle=COLORS[i%5];c.fill();
+    c.beginPath();c.moveTo((x0+x1)/2,(y0+y1)/2);c.lineTo(x1,y1);c.lineTo((x0+x1)/2,(y0+y1)/2+W/n*.72);c.fillStyle='rgba(116,19,56,.16)';c.fill()}
+  c.beginPath();for(let i=0;i<=40;i++)c.lineTo(i/40*W,gy(i/40));c.strokeStyle='#fff3e4';c.lineWidth=2.5;c.stroke();
+  // стіл
+  c.fillStyle=grad(c,0,hz,0,H,'#ffb3c2','#ffccd5');c.fillRect(0,hz,W,H-hz);
+  c.fillStyle='#ffd9df';c.fillRect(0,hz,W,Math.max(3,s*.012));
+  for(let i=0;i<34;i++){const x=seed(i+200)*W,y=hz+s*.05+seed(i+300)*(s*.16);c.save();c.translate(x,y);c.rotate(seed(i)*3);c.fillStyle=['#f0567f','#fff3e4','#62aabd','#e58a45'][i%4];c.fillRect(-s*.012,-s*.003,s*.024,s*.007);c.restore()}
+  // підставка
+  ell(c,cx+s*.07,foot+s*.012,s*.34,s*.05,'rgba(140,26,67,.28)');
+  const py=ty+h+.035*s;
+  ell(c,cx,foot,s*.2,s*.042,'#cfe6ea');ell(c,cx,foot-s*.008,s*.2,s*.04,'#f2fbfc');
+  c.beginPath();c.moveTo(cx-.07*s,py);c.bezierCurveTo(cx-.035*s,py+.16*s,cx-.05*s,foot-.03*s,cx-.14*s,foot-.01*s);c.quadraticCurveTo(cx,foot+.03*s,cx+.14*s,foot-.01*s);c.bezierCurveTo(cx+.05*s,foot-.03*s,cx+.035*s,py+.16*s,cx+.07*s,py);
+  c.fillStyle=grad(c,cx-.1*s,0,cx+.1*s,0,'#f2fbfc','#dceff2','#a5cdd5');c.fill();
+  ell(c,cx,py+.026*s,.525*s,.15*s,'#9cc8d1');ell(c,cx,py,.525*s,.15*s,'#f2fbfc');ell(c,cx,py+.004*s,.49*s,.137*s,'#d6ebef');
+  ell(c,cx+.03*s,ty+h+.018*s,rx*1.03,ry*1.05,'#b4d5dc');
+  // бік торта
+  const side=()=>{c.beginPath();c.moveTo(cx-rx,ty);c.lineTo(cx-rx,ty+h);c.ellipse(cx,ty+h,rx,ry,0,Math.PI,0,true);c.lineTo(cx+rx,ty);c.ellipse(cx,ty,rx,ry,0,0,Math.PI,false);c.closePath()};
+  c.save();side();c.clip();
+  c.fillStyle=grad(c,cx-rx,0,cx+rx,0,'#ffe3cf','#fff6ea','#ffeedd','#f3c9b6');c.fillRect(cx-rx,ty-ry,rx*2,h+ry*2+2);
+  // глазур, що стікає
+  c.beginPath();c.moveTo(cx-rx,ty-ry);const m=13;
+  const edge=t=>ty+ry*Math.sqrt(Math.max(0,1-t*t));
+  let px=-1;c.lineTo(cx-rx,ty+.05*s);
+  for(let i=0;i<m;i++){const a=-Math.cos(i/m*Math.PI),b=-Math.cos((i+1)/m*Math.PI),mid=(a+b)/2,w=(b-a)*rx,dl=s*(.035+seed(i+4)*.06),y=edge(mid)+s*.018;
+    const x0=cx+a*rx,x1=cx+b*rx;c.lineTo(x0+w*.12,edge(a)+s*.02);c.bezierCurveTo(x0+w*.16,y+dl*1.35,x1-w*.16,y+dl*1.35,x1-w*.12,edge(b)+s*.02)}
+  c.lineTo(cx+rx,ty-ry);c.closePath();c.fillStyle=grad(c,cx-rx,0,cx+rx,0,'#f0567f','#ff7b9d','#f5618a','#c93160');c.fill();
+  c.restore();
+  lettering(c);
+  // крем унизу
+  for(let i=0;i<=22;i++){const a=Math.PI*(1-i/22),x=cx+Math.cos(a)*rx*1.01,y=ty+h+Math.sin(a)*ry*1.01,q=s*.027;ell(c,x+q*.15,y+q*.2,q,q*.85,'#e9a7b4');ell(c,x,y,q*.95,q*.8,'#ffd5dc');ell(c,x-q*.25,y-q*.25,q*.35,q*.25,'#fff3f0')}
+  // верх
+  ell(c,cx,ty,rx,ry,'#ff8daa');ell(c,cx-s*.02,ty-s*.004,rx*.88,ry*.84,'#ffa0b8');
+  for(let i=0;i<46;i++){const a=seed(i+500)*TAU,q=Math.sqrt(seed(i+600))*.78;c.save();c.translate(cx+Math.cos(a)*q*rx,ty+Math.sin(a)*q*ry);c.rotate(seed(i+9)*3);c.fillStyle=['#fff3e4','#b3164f','#ffd34d','#8fd8e8'][i%4];c.fillRect(-s*.009,-s*.0025,s*.018,s*.005);c.restore()}
+  // розетки крему й вишні по краю
+  const N=18,rim=Array.from({length:N},(_,i)=>i/N*TAU+.1).sort((a,b)=>Math.sin(a)-Math.sin(b));
+  const rose=a=>{const x=cx+Math.cos(a)*rx*.91,y=ty+Math.sin(a)*ry*.89,q=s*.034,i=Math.round((a-.1)/TAU*N);
+    ell(c,x+q*.2,y+q*.15,q*1.05,q*.72,'#e77f9c');ell(c,x,y,q,q*.7,'#f6dccb');ell(c,x-q*.05,y-q*.25,q*.78,q*.55,'#fff6ea');ell(c,x-q*.05,y-q*.5,q*.45,q*.34,'#fffdf8');
+    if(i%3===0){const yy=y-q*.95;c.strokeStyle='#6d1033';c.lineWidth=Math.max(1,s*.004);c.beginPath();c.moveTo(x,yy-q*.4);c.quadraticCurveTo(x+q*.1,yy-q*1.3,x+q*.7,yy-q*1.6);c.stroke();ell(c,x,yy,q*.62,q*.6,'#8f0d33');ell(c,x-q*.06,yy-q*.06,q*.52,q*.5,'#d11c48');ell(c,x-q*.22,yy-q*.22,q*.13,q*.11,'#ffd0d8')}};
+  rim.forEach(rose);
+  // свічки
+  for(const k of candles){const {x,y,w,len}=k;
+    ell(c,x+w*.5,y+w*.1,w*.95,w*.36,'rgba(179,22,79,.35)');
+    c.save();c.beginPath();c.moveTo(x-w/2,y-len);c.lineTo(x-w/2,y);c.ellipse(x,y,w/2,w*.2,0,Math.PI,0,true);c.lineTo(x+w/2,y-len);c.closePath();c.fillStyle=k.c;c.fill();c.clip();
+    c.strokeStyle=k.c==='#fff3e4'?'#f0567f':'#fff';c.lineWidth=w*.3;for(let q=-1;q<len/w+1;q+=1.05){c.beginPath();c.moveTo(x-w,y-q*w+w*.3);c.lineTo(x+w,y-q*w-w*.7);c.stroke()}
+    c.fillStyle='rgba(116,19,56,.2)';c.fillRect(x+w*.18,y-len,w*.4,len+w);c.restore();
+    ell(c,x,y-len,w/2,w*.2,'#fff9ec');
+    c.strokeStyle='#4a0a24';c.lineWidth=Math.max(1.2,w*.13);c.beginPath();c.moveTo(x,y-len);c.lineTo(x,y-len-s*.018);c.stroke()}
+}
+function lettering(c){
+  const {s,cx,ty,rx,ry}=L,t=$('name').value.trim();
+  if(!t)return;
+  // напис згинається за формою торта: малюємо його окремо й переносимо вузькими смужками
+  const o=document.createElement('canvas'),w=rx*1.56,hh=s*.24;o.width=w*dpr;o.height=hh*dpr;
+  const q=o.getContext('2d');q.scale(dpr,dpr);q.textAlign='center';q.textBaseline='middle';
+  let f=s*.115;const font=()=>q.font=`400 ${f}px Pacifico,"Segoe Script",cursive`;font();
+  const tw=q.measureText(t).width;if(tw>w*.96){f*=w*.96/tw;font()}
+  q.lineJoin='round';q.strokeStyle='#fff';q.lineWidth=f*.13;q.strokeText(t,w/2,hh/2);q.fillStyle='#b3164f';q.fillText(t,w/2,hh/2);
+  for(let i=0;i<w;i+=2){const u=(i+1-w/2)/rx,y=ty+.2*s-hh/2+ry*Math.sqrt(1-u*u);c.drawImage(o,i*dpr,0,2*dpr,o.height,cx-w/2+i,y,2.3,hh)}
+}
+
+/* ---------- рух ---------- */
+const glow=document.createElement('canvas');glow.width=glow.height=128;
+{const q=glow.getContext('2d'),r=q.createRadialGradient(64,64,0,64,64,64);r.addColorStop(0,'rgba(255,196,92,.75)');r.addColorStop(.3,'rgba(255,150,70,.28)');r.addColorStop(1,'rgba(255,120,60,0)');q.fillStyle=r;q.fillRect(0,0,128,128)}
+const litCount=()=>candles.reduce((n,c)=>n+c.lit,0);
+function snuff(c,t){
+  c.lit=false;c.out=t;try{navigator.vibrate?.(12)}catch{}
+  const k=candles.length>40?3:7;for(let i=0;i<k;i++)smoke.push({x:c.fx,y:c.fy,vx:rnd(-4,10)+wind*40,vy:-rnd(20,46),r:L.s*.008,a:.5,d:i*.13});
+  if(!litCount())finish(t);
+}
+function flame(c,t){
+  const sway=calm?0:Math.sin(t*7+c.ph)*.06+Math.sin(t*17+c.ph*2)*.035, lean=(c.push||0)+wind*(.95+Math.sin(t*23+c.ph)*.3)+sway;
+  const k=(.45+.55*c.hp)*(1-.35*wind)*(calm?1:1+Math.sin(t*11+c.ph*3)*.05),fh=c.fh*k,fw=c.fh*.27*(.7+.3*k);
+  const drop=(h,w,f,o)=>{g.beginPath();g.moveTo(0,o);g.bezierCurveTo(-w*1.5,o-h*.15,-w*.9,o-h*.6,Math.sin(lean)*h*.25,-h);g.bezierCurveTo(w*.9,o-h*.6,w*1.5,o-h*.15,0,o);g.fillStyle=f;g.fill()};
+  g.save();g.translate(c.fx,c.fy+c.fh*.1);g.rotate(lean);drop(fh,fw,'#ff9a2b',fh*.06);drop(fh*.74,fw*.68,'#ffd34d',fh*.04);drop(fh*.42,fw*.4,'#fffbe0',fh*.02);g.restore();
+}
+let last=0;
+function frame(ms){
+  const t=ms/1000,dt=Math.min(.05,t-last||.016);last=t;
+  if(mic)listen(t);
+  const goal=Math.max(target,t<gustEnd?.9:0);
+  wind+=(goal-wind)*(1-Math.exp(-dt*(goal>wind?14:7)));
+  if(phase!=='done'){
+    if(wind>.3&&!inBreath){inBreath=true;breaths++;byAir=true}else if(wind<.1)inBreath=false;
+    for(const c of candles){ if(!c.lit)continue;
+      c.push=(c.push||0)*Math.exp(-dt*6);
+      // ближчі до тебе свічки гаснуть трохи раніше
+      if(wind>.22)c.hp-=dt*wind*1.15*(1+c.v*.3)/c.tough*rnd(.6,1.4);else c.hp=Math.min(1,c.hp+dt*.5);
+      if(c.hp<=0)snuff(c,t);
+    }
+  }
+  const frac=litCount()/candles.length;
+  const want=phase==='done'&&t-doneAt>.9?0:(1-frac)*.3; dim+=(want-dim)*(1-Math.exp(-dt*5));
+  g.setTransform(1,0,0,1,0,0);g.drawImage(base,0,0);g.setTransform(dpr,0,0,dpr,0,0);
+  if(dim>.004){g.fillStyle=`rgba(40,4,26,${dim})`;g.fillRect(0,0,W,H)}
+  if(frac){g.globalCompositeOperation='lighter';
+    const fl=calm?1:1+Math.sin(t*9)*.03+Math.sin(t*5.3)*.03,R=L.s*.78*fl;
+    g.globalAlpha=.55*frac*(1-wind*.4);g.drawImage(glow,L.cx-R,L.ty-.2*L.s-R,R*2,R*2);
+    const a=Math.min(.32,1.4/Math.sqrt(candles.length)),q=L.s*.14;g.globalAlpha=a;
+    for(const c of candles)if(c.lit)g.drawImage(glow,c.fx-q,c.fy-c.fh*.4-q,q*2,q*2);
+    g.globalAlpha=1;g.globalCompositeOperation='source-over'}
+  for(const c of candles){if(c.lit)flame(c,t);else if(t-c.out<1.6){g.globalAlpha=1-(t-c.out)/1.6;ell(g,c.fx,c.fy,c.w*.17,c.w*.17,'#ff6a2b');g.globalAlpha=1}}
+  smoke=smoke.filter(p=>{if((p.d-=dt)>0)return true;p.a-=dt*.3;if(p.a<=0)return false;p.vx+=Math.sin(t*3+p.r)*12*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.r+=dt*L.s*.017;g.globalAlpha=p.a*.6;ell(g,p.x,p.y,p.r,p.r*1.2,'#ffe9ee');g.globalAlpha=1;return true});
+  if(phase==='done'&&!calm&&t-doneAt>.9&&t-doneAt<5&&confetti.length<150)for(let i=0;i<3;i++)confetti.push({x:rnd(0,W),y:-12,vx:rnd(-20,20),vy:rnd(70,170),r:rnd(0,6),w:rnd(6,11),c:COLORS[Math.floor(rnd(0,5))],p:rnd(0,9)});
+  confetti=confetti.filter(p=>{p.x+=(p.vx+Math.sin(t*2+p.p)*30)*dt;p.y+=p.vy*dt;p.r+=dt*3;g.save();g.translate(p.x,p.y);g.rotate(p.r);g.scale(1,Math.cos(t*5+p.p));g.fillStyle=p.c;g.fillRect(-p.w/2,-p.w*.3,p.w,p.w*.6);g.restore();return p.y<H+20});
+  requestAnimationFrame(frame);
+}
+
+/* ---------- мікрофон ---------- */
+let mic=null,asking=false,noMic=false;
+async function startMic(){
+  if(asking||mic)return; asking=true;say('Дозволь доступ до мікрофона');
+  let stream,ac;
+  try{
+    sessionStorageSet(Date.now());
+    ac=new (window.AudioContext||window.webkitAudioContext)();ac.resume();   // має бути всередині натискання, інакше iPhone не дасть звуку
+    if(!navigator.mediaDevices?.getUserMedia)throw new Error('no mic');
+    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    sessionStorageSet('');
+    await Promise.race([ac.resume(),new Promise(r=>setTimeout(r,600))]);
+    if(phase==='done'){stream.getTracks().forEach(x=>x.stop());ac.close();asking=false;return}
+    const an=ac.createAnalyser();an.fftSize=2048;ac.createMediaStreamSource(stream).connect(an);
+    mic={stream,ac,an,buf:new Float32Array(2048),floor:[],base:-60,t0:performance.now()/1000};
+    phase='listen';$('setup').hidden=true;$('meter').hidden=false;$('go').textContent='Вимкнути мікрофон';
+    say('Набери повітря й дмухай у низ телефона');
+  }catch(e){
+    stream?.getTracks().forEach(x=>x.stop());ac?.close?.();
+    setTimeout(()=>sessionStorageSet(''),1500);
+    noMic=true;$('go').textContent='Дмухнути';
+    say('Мікрофон тут недоступний. Натискай кнопку або проведи пальцем по вогниках');
+  }
+  asking=false;
+}
+function sessionStorageSet(v){try{sessionStorage.setItem('cake-mic',v)}catch{}}
+function stopMic(){if(!mic)return;mic.stream.getTracks().forEach(x=>x.stop());mic.ac.close();mic=null;target=0;bar.style.transform='scaleX(0)'}
+function listen(t){
+  const {an,buf,ac}=mic;an.getFloatTimeDomainData(buf);
+  let sum=0;for(const v of buf)sum+=v*v;
+  const db=10*Math.log10(sum/buf.length+1e-10);
+  if(t-mic.t0<.5){if(db>-95){mic.floor.push(db);mic.floor.sort((a,b)=>a-b);mic.base=clamp(mic.floor[mic.floor.length>>1],-70,-38)}return}
+  let p=clamp((db-Math.max(mic.base+12,-44))/16,0,1);
+  // голос періодичний, подих — це шум: розмова поруч не має гасити свічки
+  if(p>0&&db<-9&&pitchy(buf,ac.sampleRate)>.72)p*=.12;
+  target=p;bar.style.transform=`scaleX(${Math.max(p,wind).toFixed(3)})`;
+}
+function pitchy(b,sr){
+  const st=4,n=b.length/st|0,x=new Float32Array(n);let m=0;
+  for(let i=0;i<n;i++){x[i]=(b[i*st]+b[i*st+1]+b[i*st+2]+b[i*st+3])/4;m+=x[i]/n}
+  for(let i=0;i<n;i++)x[i]-=m;
+  const hi=Math.min(n>>1,sr/st/80|0);let best=0,crossed=false;
+  for(let l=1;l<hi;l++){let a=0,p=0,q=0;for(let i=0;i+l<n;i++){a+=x[i]*x[i+l];p+=x[i]*x[i];q+=x[i+l]*x[i+l]}
+    const r=a/Math.sqrt(p*q+1e-12);if(r<0)crossed=true;if(crossed&&r>best)best=r}
+  return best;
+}
+
+/* ---------- мелодія ---------- */
+let music=null;
+function unlock(){try{music??=new (window.AudioContext||window.webkitAudioContext)();if(music.state!=='running')music.resume()}catch{}}
+function sing(){
+  if(!music)return;
+  const out=music.createGain();out.gain.value=.3;out.connect(music.destination);sing.out=out;
+  const song='67,.75 67,.25 69,1 67,1 72,1 71,2 67,.75 67,.25 69,1 67,1 74,1 72,2 67,.75 67,.25 79,1 76,1 72,1 71,1 69,2 77,.75 77,.25 76,1 72,1 74,1 72,3';
+  let t=music.currentTime+.9;
+  for(const q of song.split(' ')){const [n,d]=q.split(',').map(Number),f=440*2**((n+5-69)/12);
+    for(const [k,v] of [[1,.8],[2,.16],[4,.1]]){const o=music.createOscillator(),e=music.createGain();o.frequency.value=f*k;e.gain.setValueAtTime(0,t);e.gain.linearRampToValueAtTime(v,t+.008);e.gain.exponentialRampToValueAtTime(.0008,t+1.5/Math.sqrt(k));o.connect(e).connect(out);o.start(t);o.stop(t+1.6)}
+    t+=d*.46}
+}
+
+/* ---------- сценарій ---------- */
+const say=s=>$('hint').textContent=s;
+const plural=(n,a,b,c)=>n%10===1&&n%100!==11?a:n%10>1&&n%10<5&&(n%100<10||n%100>20)?b:c;
+function finish(t){
+  phase='done';doneAt=t;stopMic();unlock();sing();
+  $('title').textContent='З днем народження!';
+  cv.setAttribute('aria-label','Святковий торт, усі свічки задуто');
+  $('setup').hidden=true;$('meter').hidden=true;$('go').textContent='Запалити знову';
+  const k=Math.max(1,breaths),c=candles.length;
+  say(byAir?`${c} ${plural(c,'свічку','свічки','свічок')} за ${k} ${plural(k,'подих','подихи','подихів')}. Бажання вже летить`:'Свічки задуто. Бажання вже летить');
+}
+function relight(){
+  if(sing.out){sing.out.disconnect();sing.out=null}
+  stopMic();phase='lit';breaths=0;inBreath=byAir=false;wind=target=gustEnd=0;smoke=[];confetti=[];
+  makeCandles();$('title').textContent='Загадай бажання';cv.setAttribute('aria-label','Святковий торт із запаленими свічками');
+  $('setup').hidden=false;$('meter').hidden=true;
+  $('go').textContent=noMic?'Дмухнути':'Увімкнути мікрофон';
+  say(noMic?'Натискай кнопку або проведи пальцем по вогниках':'Дмухай на телефон або проведи пальцем по вогниках');
+  layout();
+}
+$('go').addEventListener('click',()=>{
+  unlock();
+  if(phase==='done')relight();
+  else if(mic)relight();
+  else if(noMic)gustEnd=performance.now()/1000+.8;
+  else startMic();
+});
+const setCount=n=>{$('count').value=clamp(n||1,1,99);store.set('cake-count',$('count').value);makeCandles();place();paint()};
+$('less').onclick=()=>setCount(+$('count').value-1);
+$('more').onclick=()=>setCount(+$('count').value+1);
+$('count').oninput=()=>{if($('count').value){store.set('cake-count',clamp(+$('count').value,1,99));makeCandles();place();paint()}};
+$('count').onchange=()=>setCount(Math.round(+$('count').value));
+$('name').oninput=()=>{store.set('cake-name',$('name').value);paint()};
+for(const i of ['name','count'])$(i).addEventListener('keydown',e=>e.key==='Enter'&&e.target.blur());
+
+let prev=null;
+const swipe=e=>{
+  if(phase==='done'||(e.pointerType==='mouse'&&!e.buttons))return;
+  const b=cv.getBoundingClientRect(),x=e.clientX-b.left,y=e.clientY-b.top,a=prev||{x,y},dx=x-a.x,dy=y-a.y,len=dx*dx+dy*dy,R=Math.max(16,L.s*.05);
+  for(const c of candles){if(!c.lit)continue;const fy=c.fy-c.fh*.4,k=len?clamp(((c.fx-a.x)*dx+(fy-a.y)*dy)/len,0,1):0,d=Math.hypot(a.x+dx*k-c.fx,a.y+dy*k-fy);
+    if(d<R*2.4)c.push=clamp((c.push||0)+dx*.02,-1,1);
+    if(d<R){snuff(c,performance.now()/1000);if(phase==='done')break}}
+  prev={x,y};
+};
+cv.addEventListener('pointerdown',e=>{prev=null;document.activeElement?.blur?.();swipe(e)});
+cv.addEventListener('pointermove',swipe);
+for(const x of ['pointerup','pointercancel'])cv.addEventListener(x,()=>{prev=null;unlock()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&mic)relight()});
+
+$('name').value=store.get('cake-name')||'';
+$('count').value=clamp(parseInt(store.get('cake-count'))||12,1,99);
+// після дозволу сторінка на claude.ai перезавантажується: підказуємо, що лишився один крок
+try{const t=+sessionStorage.getItem('cake-mic');if(t&&Date.now()-t<6e4)say('Мікрофон дозволено. Натисни кнопку ще раз і дмухай');sessionStorage.removeItem('cake-mic')}catch{}
+makeCandles();layout();
+const ro=new ResizeObserver(layout);ro.observe(cv);
+document.fonts?.load('40px Pacifico','Торт').then(layout,()=>{});
+document.fonts?.ready.then(layout);
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
